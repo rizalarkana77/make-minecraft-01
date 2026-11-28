@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SKYSHARD ISLES — a crumbling voxel sandbox</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { width:100%; height:100%; overflow:hidden; background:#0b1026; font-family:'Segoe UI',system-ui,sans-serif; color:#eaf2ff; }
+  #game { position:fixed; inset:0; display:block; }
+  .overlay { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; z-index:10; background:radial-gradient(ellipse at 50% 35%, rgba(38,64,140,.88), rgba(6,10,28,.96) 75%); padding:24px; }
+  .hidden { display:none !important; }
+  h1.logo { font-size:clamp(34px,7vw,72px); letter-spacing:.14em; font-weight:900; color:#ffe27a; text-shadow:0 4px 0 #b8860b,0 10px 28px rgba(0,0,0,.6); }
+  .tag { margin-top:6px; font-size:clamp(13px,2vw,18px); color:#bcd6ff; letter-spacing:.06em; }
+  .panel { margin-top:22px; max-width:640px; background:rgba(10,18,44,.72); border:1px solid rgba(150,190,255,.35); border-radius:14px; padding:18px 22px; line-height:1.55; font-size:15px; text-align:left; }
+  .panel b { color:#ffe27a; }
+  .keys { display:grid; grid-template-columns:auto 1fr; gap:4px 14px; margin-top:10px; font-size:14px; }
+  kbd { background:#1c2a52; border:1px solid #4a6db3; border-bottom-width:3px; border-radius:6px; padding:1px 8px; font-family:inherit; font-size:13px; color:#dbe9ff; white-space:nowrap; }
+  button.big { margin-top:26px; font-size:20px; font-weight:800; letter-spacing:.08em; padding:14px 44px; border:none; border-radius:12px; cursor:pointer; color:#231a00; background:linear-gradient(180deg,#ffe27a,#ffb52e); box-shadow:0 6px 0 #b8860b,0 14px 30px rgba(0,0,0,.5); transition:transform .08s; }
+  button.big:hover { transform:translateY(-2px) scale(1.02); }
+  button.big:active { transform:translateY(3px); box-shadow:0 2px 0 #b8860b; }
+  #hud { position:fixed; inset:0; pointer-events:none; z-index:5; }
+  #crosshair { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); font-size:22px; color:rgba(255,255,255,.85); text-shadow:0 0 4px #000; }
+  #topbar { position:absolute; top:14px; left:50%; transform:translateX(-50%); display:flex; gap:12px; flex-wrap:wrap; justify-content:center; }
+  .chip { background:rgba(8,14,36,.68); border:1px solid rgba(150,190,255,.4); border-radius:10px; padding:7px 16px; font-weight:700; font-size:15px; letter-spacing:.04em; }
+  .chip .lbl { color:#9fc0ff; font-weight:600; font-size:12px; letter-spacing:.12em; display:block; }
+  #integrityWrap { width:210px; }
+  #integrityBarBg { height:9px; background:rgba(255,255,255,.14); border-radius:5px; margin-top:5px; overflow:hidden; }
+  #integrityBar { height:100%; width:100%; background:linear-gradient(90deg,#57e389,#b7f26d); border-radius:5px; transition:width .6s, background .6s; }
+  #warn { position:absolute; top:92px; left:50%; transform:translateX(-50%); font-size:19px; font-weight:800; color:#ff8a7a; text-shadow:0 2px 8px #000; letter-spacing:.05em; opacity:0; transition:opacity .3s; }
+  #hotbar { position:absolute; bottom:16px; left:50%; transform:translateX(-50%); display:flex; gap:6px; }
+  .slot { width:58px; height:58px; border-radius:10px; background:rgba(8,14,36,.66); border:2px solid rgba(150,190,255,.35); display:flex; flex-direction:column; align-items:center; justify-content:center; font-size:11px; color:#cfe2ff; position:relative; }
+  .slot.sel { border-color:#ffe27a; box-shadow:0 0 0 2px rgba(255,226,122,.45),0 0 18px rgba(255,200,60,.35); color:#fff; }
+  .slot .ico { font-size:21px; line-height:1; }
+  .slot .cnt { position:absolute; right:5px; bottom:3px; font-weight:800; font-size:13px; color:#ffe27a; }
+  .slot .num { position:absolute; left:5px; top:3px; font-size:10px; color:#8fb0e8; }
+  #toast { position:absolute; bottom:92px; left:50%; transform:translateX(-50%); font-size:16px; font-weight:700; color:#ffe9a8; text-shadow:0 2px 6px #000; opacity:0; transition:opacity .35s; text-align:center; }
+  .small { font-size:13px; color:#9fc0ff; margin-top:14px; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="hud" class="hidden">
+  <div id="crosshair">+</div>
+  <div id="topbar">
+    <div class="chip"><span class="lbl">SKY SHARDS</span><span id="shardCount">0 / 8</span></div>
+    <div class="chip" id="integrityWrap"><span class="lbl">ISLAND INTEGRITY</span><span id="integrityPct">100%</span>
+      <div id="integrityBarBg"><div id="integrityBar"></div></div></div>
+    <div class="chip"><span class="lbl">TIME</span><span id="timer">0:00</span></div>
+  </div>
+  <div id="warn">⚠ THE ISLAND IS CRUMBLING ⚠</div>
+  <div id="toast"></div>
+  <div id="hotbar"></div>
+</div>
+
+<div id="titleScreen" class="overlay">
+  <h1 class="logo">SKYSHARD ISLES</h1>
+  <div class="tag">A first-person voxel sandbox on a floating island that is falling apart.</div>
+  <div class="panel">
+    The island crumbles <b>ring by ring</b> from the edge inward. Collect all <b>8 Sky Shards</b> —
+    five on the main isle, one on each satellite islet — before the island is gone or you fall into the void.
+    Plant <b>seeds</b> to grow block-trees, harvest wood, and bridge across the sky to the satellites.
+    <div class="keys">
+      <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> + <kbd>Mouse</kbd></span><span>Move &amp; look (pointer lock)</span>
+      <span><kbd>Space</kbd></span><span>Jump</span>
+      <span><kbd>Left click</kbd></span><span>Break block / collect shard</span>
+      <span><kbd>Right click</kbd></span><span>Place selected block (plant seed on grass/dirt)</span>
+      <span><kbd>1</kbd>–<kbd>5</kbd> / <kbd>Wheel</kbd></span><span>Select hotbar slot</span>
+      <span><kbd>Esc</kbd></span><span>Pause</span>
+    </div>
+  </div>
+  <button class="big" id="playBtn">▶ PLAY</button>
+  <div class="small">Single-file raw WebGL · procedural textures &amp; sound · no assets, no network</div>
+</div>
+
+<div id="pauseScreen" class="overlay hidden">
+  <h1 class="logo" style="font-size:44px">PAUSED</h1>
+  <div class="tag">The island keeps crumbling in your heart. Take a breath.</div>
+  <button class="big" id="resumeBtn">▶ RESUME</button>
+  <button class="big" id="restartBtn1" style="background:linear-gradient(180deg,#bcd6ff,#6f9be8);box-shadow:0 6px 0 #3c5f9e,0 14px 30px rgba(0,0,0,.5)">↻ RESTART ISLAND</button>
+</div>
+
+<div id="winScreen" class="overlay hidden">
+  <h1 class="logo">🏆 YOU WIN!</h1>
+  <div class="tag" id="winStats">All 8 Sky Shards recovered.</div>
+  <div class="panel">The Sky Shards hum together and the island stops crumbling — held aloft by their light. The isles are yours to keep building on… in the next run.</div>
+  <button class="big" id="restartBtn2">↻ PLAY AGAIN</button>
+</div>
+
+<div id="loseScreen" class="overlay hidden">
+  <h1 class="logo" style="color:#ff8a7a;text-shadow:0 4px 0 #8c2f1d,0 10px 28px rgba(0,0,0,.6)">💀 THE ISLES FALL</h1>
+  <div class="tag" id="loseStats">The void claims another builder.</div>
+  <button class="big" id="restartBtn3">↻ TRY AGAIN</button>
+</div>
+
+<script>
+'use strict';
+/* ============================================================
+   SKYSHARD ISLES — single-file voxel sandbox (raw WebGL)
+   Twist 1: the island collapses ring-by-ring from the edge.
+   Twist 2: plantable seeds grow into harvestable block-trees.
+   Goal: collect 8 Sky Shards before the island (or you) falls.
+   ============================================================ */
+
+// ---------- tiny helpers ----------
+function clamp(v,a,b){ return v<a?a:(v>b?b:v); }
+function lerp(a,b,t){ return a+(b-a)*t; }
+function hash2(x,z){ let h = Math.sin(x*127.1+z*311.7)*43758.5453; return h-Math.floor(h); }
+function key3(x,y,z){ return x+','+y+','+z; }
+function fmtTime(s){ s=Math.floor(s); return Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); }
+
+// ---------- procedural audio (WebAudio, no assets) ----------
+let AC=null;
+function audio(){ if(!AC){ try{ AC=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ AC=null; } } if(AC&&AC.state==='suspended') AC.resume(); return AC; }
+function blip(freq,dur,type,vol,slide){
+  const ac=audio(); if(!ac) return;
+  const o=ac.createOscillator(), g=ac.createGain(), t=ac.currentTime;
+  o.type=type||'square'; o.frequency.setValueAtTime(freq,t);
+  if(slide) o.frequency.exponentialRampToValueAtTime(Math.max(30,freq+slide),t+dur);
+  g.gain.setValueAtTime(vol||0.08,t); g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t+dur+0.02);
+}
+const SFX={
+  breakB(){ blip(160,0.12,'square',0.07,-90); },
+  place(){ blip(320,0.08,'square',0.06,60); },
+  shard(){ blip(880,0.14,'sine',0.1,0); setTimeout(()=>blip(1320,0.2,'sine',0.1,0),90); },
+  grow(){ blip(520,0.16,'triangle',0.08,240); },
+  plant(){ blip(440,0.1,'triangle',0.07,120); },
+  warn(){ blip(220,0.3,'sawtooth',0.06,-80); },
+  fall(){ blip(600,0.5,'sine',0.08,-480); },
+  win(){ [523,659,784,1047].forEach((f,i)=>setTimeout(()=>blip(f,0.25,'triangle',0.1,0),i*130)); },
+  lose(){ [392,330,262,196].forEach((f,i)=>setTimeout(()=>blip(f,0.3,'triangle',0.1,-30),i*160)); }
+};
+
+// ---------- block types ----------
+const B={ AIR:0, GRASS:1, DIRT:2, STONE:3, LOG:4, LEAVES:5, PLANK:6, SAND:7, SAPLING:8, BEDROCK:9 };
+const TILE={ GRASS_TOP:0, GRASS_SIDE:1, DIRT:2, STONE:3, LOG_SIDE:4, LOG_TOP:5, LEAVES:6, PLANK:7, SAPLING:8, SHARD:9, SAND:10, BEDROCK:11 };
+function tileFor(type,face){ // face: 0 +x,1 -x,2 +y(top),3 -y(bottom),4 +z,5 -z
+  switch(type){
+    case B.GRASS: return face===2?TILE.GRASS_TOP:(face===3?TILE.DIRT:TILE.GRASS_SIDE);
+    case B.DIRT: return TILE.DIRT;
+    case B.STONE: return TILE.STONE;
+    case B.LOG: return (face===2||face===3)?TILE.LOG_TOP:TILE.LOG_SIDE;
+    case B.LEAVES: return TILE.LEAVES;
+    case B.PLANK: return TILE.PLANK;
+    case B.SAND: return TILE.SAND;
+    case B.SAPLING: return TILE.SAPLING;
+    case B.BEDROCK: return TILE.BEDROCK;
+    default: return TILE.STONE;
+  }
+}
+function isSolidType(t){ return t!==B.AIR && t!==B.SAPLING; }
+
+// ---------- procedural texture atlas (canvas-generated) ----------
+function makeAtlas(){
+  const S=256, T=16, cv=document.createElement('canvas'); cv.width=S; cv.height=S;
+  const g=cv.getContext('2d');
+  function px(tile,x,y,c){ g.fillStyle=c; g.fillRect((tile%16)*T+x, Math.floor(tile/16)*T+y, 1, 1); }
+  function fillNoise(tile,colors,seed){
+    for(let y=0;y<T;y++) for(let x=0;x<T;x++){
+      const r=hash2(x*3+seed*17, y*5+seed*29);
+      px(tile,x,y,colors[Math.floor(r*colors.length)%colors.length]);
+    }
+  }
+  fillNoise(TILE.GRASS_TOP,['#5fae3f','#6abe4a','#549c38','#71c455'],1);
+  fillNoise(TILE.DIRT,['#8a5a33','#7a4e2b','#96653c','#6e4525'],2);
+  fillNoise(TILE.STONE,['#8d8d94','#7c7c84','#9a9aa1','#6f6f77'],3);
+  fillNoise(TILE.SAND,['#e3d29b','#d9c68c','#ead9a8'],4);
+  fillNoise(TILE.LEAVES,['#3d7d2c','#2f6622','#4c9139','#26551c'],5);
+  fillNoise(TILE.BEDROCK,['#4a4a52','#33333a','#5c5c66','#26262c'],6);
+  // grass side: dirt with green top strip
+  fillNoise(TILE.GRASS_SIDE,['#8a5a33','#7a4e2b','#96653c'],7);
+  for(let x=0;x<T;x++){ const d=3+Math.floor(hash2(x,99)*2); for(let y=0;y<d;y++) px(TILE.GRASS_SIDE,x,y,['#5fae3f','#6abe4a','#549c38'][x%3]); }
+  // log side: vertical bark stripes
+  for(let y=0;y<T;y++) for(let x=0;x<T;x++) px(TILE.LOG_SIDE,x,y, (x%4===0)?'#5b4126':['#6e5130','#7d5c38','#634828'][Math.floor(hash2(x,y)*3)%3]);
+  // log top: rings
+  for(let y=0;y<T;y++) for(let x=0;x<T;x++){ const d=Math.max(Math.abs(x-7.5),Math.abs(y-7.5)); px(TILE.LOG_TOP,x,y, Math.floor(d)%2? '#c8a165':'#a87f4a'); }
+  // plank: horizontal boards
+  for(let y=0;y<T;y++) for(let x=0;x<T;x++) px(TILE.PLANK,x,y, (y%4===3)?'#8a6535':['#b98d4f','#c79a5b','#ad8147'][Math.floor(hash2(x,y*2)*3)%3]);
+  // sapling: transparent bg + sprout
+  g.clearRect((TILE.SAPLING%16)*T, Math.floor(TILE.SAPLING/16)*T, T, T);
+  for(let y=8;y<16;y++) px(TILE.SAPLING,7,y,'#4c7a2e'),px(TILE.SAPLING,8,y,'#4c7a2e');
+  [[5,6],[6,5],[7,4],[8,4],[9,5],[10,6],[6,7],[9,7],[7,6],[8,6]].forEach(p=>px(TILE.SAPLING,p[0],p[1],'#67b83e'));
+  // shard: glowing crystal diamond on dark bg
+  for(let y=0;y<T;y++) for(let x=0;x<T;x++) px(TILE.SHARD,x,y,'#1b2a52');
+  for(let y=0;y<T;y++) for(let x=0;x<T;x++){ const d=Math.abs(x-7.5)+Math.abs(y-7.5); if(d<6) px(TILE.SHARD,x,y, d<2.5?'#fff3b0':(d<4.5?'#ffd23e':'#ff9d1b')); }
+  return cv;
+}
+
+// ---------- WebGL setup ----------
+const canvas=document.getElementById('game');
+const gl=canvas.getContext('webgl',{antialias:true});
+if(!gl){ document.body.innerHTML='<div style="padding:40px;font-size:18px">WebGL is not available in this browser.</div>'; throw new Error('no webgl'); }
+
+const VSRC=[
+ 'attribute vec3 aPos; attribute vec2 aUV; attribute float aShade;',
+ 'uniform mat4 uMVP; uniform vec3 uCam;',
+ 'varying vec2 vUV; varying float vShade; varying float vDist;',
+ 'void main(){ vUV=aUV; vShade=aShade; vec4 wp=vec4(aPos,1.0); gl_Position=uMVP*wp; vDist=distance(aPos,uCam); }'
+].join('\n');
+const FSRC=[
+ 'precision mediump float;',
+ 'varying vec2 vUV; varying float vShade; varying float vDist;',
+ 'uniform sampler2D uTex; uniform vec3 uFog; uniform float uFogNear; uniform float uFogFar; uniform float uAlpha;',
+ 'void main(){ vec4 c=texture2D(uTex,vUV); if(c.a<0.4) discard; c.rgb*=vShade;',
+ ' float f=clamp((vDist-uFogNear)/(uFogFar-uFogNear),0.0,1.0); c.rgb=mix(c.rgb,uFog,f);',
+ ' gl_FragColor=vec4(c.rgb,c.a*uAlpha); }'
+].join('\n');
+function makeShader(type,src){ const s=gl.createShader(type); gl.shaderSource(s,src); gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+const prog=gl.createProgram();
+gl.attachShader(prog,makeShader(gl.VERTEX_SHADER,VSRC));
+gl.attachShader(prog,makeShader(gl.FRAGMENT_SHADER,FSRC));
+gl.linkProgram(prog); gl.useProgram(prog);
+const aPos=gl.getAttribLocation(prog,'aPos'), aUV=gl.getAttribLocation(prog,'aUV'), aShade=gl.getAttribLocation(prog,'aShade');
+const uMVP=gl.getUniformLocation(prog,'uMVP'), uCam=gl.getUniformLocation(prog,'uCam'),
+      uFog=gl.getUniformLocation(prog,'uFog'), uFogNear=gl.getUniformLocation(prog,'uFogNear'),
+      uFogFar=gl.getUniformLocation(prog,'uFogFar'), uAlpha=gl.getUniformLocation(prog,'uAlpha'),
+      uTex=gl.getUniformLocation(prog,'uTex');
+
+const tex=gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D,tex);
+gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,makeAtlas());
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+gl.uniform1i(uTex,0);
+gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
+const SKY=[0.45,0.68,0.95];
+gl.uniform3f(uFog,SKY[0],SKY[1],SKY[2]); gl.uniform1f(uFogNear,38); gl.uniform1f(uFogFar,95); gl.uniform1f(uAlpha,1);
+
+const worldBuf=gl.createBuffer(), dynBuf=gl.createBuffer(), hlBuf=gl.createBuffer();
+function resize(){ canvas.width=window.innerWidth; canvas.height=window.innerHeight; gl.viewport(0,0,canvas.width,canvas.height); }
+window.addEventListener('resize',resize); resize();
+
+// ---------- matrix math ----------
+function matMul(a,b){ const o=new Float32Array(16);
+  for(let c=0;c<4;c++) for(let r=0;r<4;r++){ let s=0; for(let k=0;k<4;k++) s+=a[k*4+r]*b[c*4+k]; o[c*4+r]=s; } return o; }
+function matPerspective(fov,asp,near,far){ const f=1/Math.tan(fov/2), o=new Float32Array(16);
+  o[0]=f/asp; o[5]=f; o[10]=(far+near)/(near-far); o[11]=-1; o[14]=2*far*near/(near-far); return o; }
+function matView(px,py,pz,yaw,pitch){
+  const cy=Math.cos(yaw), sy=Math.sin(yaw), cp=Math.cos(pitch), sp=Math.sin(pitch);
+  const fwd=[-sy*cp, sp, -cy*cp];
+  const right=[cy,0,-sy];
+  const up=[right[1]*fwd[2]-right[2]*fwd[1], right[2]*fwd[0]-right[0]*fwd[2], right[0]*fwd[1]-right[1]*fwd[0]];
+  const o=new Float32Array(16);
+  o[0]=right[0]; o[4]=right[1]; o[8]=right[2];
+  o[1]=up[0]; o[5]=up[1]; o[9]=up[2];
+  o[2]=-fwd[0]; o[6]=-fwd[1]; o[10]=-fwd[2];
+  o[12]=-(right[0]*px+right[1]*py+right[2]*pz);
+  o[13]=-(up[0]*px+up[1]*py+up[2]*pz);
+  o[14]=(fwd[0]*px+fwd[1]*py+fwd[2]*pz);
+  o[15]=1; return o;
+}
+function viewDir(yaw,pitch){ const cp=Math.cos(pitch); return [-Math.sin(yaw)*cp, Math.sin(pitch), -Math.cos(yaw)*cp]; }
+
+// ---------- world state ----------
+const ISLAND_R=15, COLLAPSE_EVERY=9, SHARD_TOTAL=8;
+let world=new Map();          // "x,y,z" -> block type
+let shards=[];                // {x,y,z,taken}
+let saplings=[];              // {x,y,z,growAt}
+let falling=[];               // {x,y,z,type,vy}
+let clouds=[];                // {x,y,z,w,d,speed}
+let currentR=ISLAND_R, collapseTimer=0, elapsed=0, shardsGot=0;
+let state='title';            // title | playing | paused | won | lost
+let meshDirty=true, worldVertCount=0;
+
+function getB(x,y,z){ return world.get(key3(x,y,z))||B.AIR; }
+function setB(x,y,z,t){ const k=key3(x,y,z); if(t===B.AIR) world.delete(k); else world.set(k,t); meshDirty=true; }
+function surfaceY(x,z){ for(let y=40;y>-30;y--){ const t=getB(x,y,z); if(isSolidType(t)) return y; } return -100; }
+
+function genIsland(cx,cz,r,baseY,isMain){
+  for(let x=Math.floor(cx-r);x<=cx+r;x++) for(let z=Math.floor(cz-r);z<=cz+r;z++){
+    const d=Math.hypot(x-cx,z-cz); if(d>r) continue;
+    const hill=isMain? Math.round(hash2(x*0.7,z*0.7)*1.4 + Math.max(0,(r-d))*0.06) : Math.round(hash2(x,z)*1.2);
+    const top=baseY+hill;
+    const depth=3+Math.round((r-d)*0.45)+Math.floor(hash2(x*3,z*3)*2);
+    for(let y=top;y>=top-depth;y--){
+      let t;
+      if(y===top) t=(hash2(x*7,z*7)>0.92)?B.SAND:B.GRASS;
+      else if(y>=top-2) t=B.DIRT;
+      else if(y===top-depth) t=B.BEDROCK;
+      else t=B.STONE;
+      world.set(key3(x,y,z),t);
+    }
+  }
+}
+function plantTree(x,y,z){ // y = ground block; trunk grows upward from y+1
+  const h=4;
+  for(let i=1;i<=h;i++) world.set(key3(x,y+i,z),B.LOG);
+  for(let dy=h-1;dy<=h+1;dy++) for(let dx=-2;dx<=2;dx++) for(let dz=-2;dz<=2;dz++){
+    if(dx===0&&dz===0&&dy<=h) continue;
+    const corner=Math.abs(dx)===2&&Math.abs(dz)===2;
+    if(corner && hash2(x+dx*3+dy,z+dz*3)>0.4) continue;
+    if(dy===h+1 && (Math.abs(dx)>1||Math.abs(dz)>1)) continue;
+    const k=key3(x+dx,y+dy,z+dz); if(!world.has(k)) world.set(k,B.LEAVES);
+  }
+  meshDirty=true;
+}
+function genWorld(){
+  world=new Map(); shards=[]; saplings=[]; falling=[]; clouds=[];
+  currentR=ISLAND_R; collapseTimer=0; elapsed=0; shardsGot=0;
+  genIsland(0,0,ISLAND_R,10,true);
+  const sats=[[23,-6,12],[-21,10,13],[4,24,11]];
+  sats.forEach(s=>genIsland(s[0],s[1],3.6,s[2],false));
+  // starter trees on the main isle
+  [[-5,-4],[6,3],[-2,7]].forEach(p=>{ const y=surfaceY(p[0],p[1]); if(y>-50) plantTree(p[0],y,p[1]); });
+  // 8 shards: 5 main + 1 per satellite
+  const spots=[[-9,-9],[10,-5],[8,9],[-11,4],[0,-12]];
+  spots.forEach(p=>{ const y=surfaceY(p[0],p[1]); shards.push({x:p[0]+0.5,y:y+1.6,z:p[1]+0.5,taken:false}); });
+  sats.forEach(s=>{ const y=surfaceY(s[0],s[1]); shards.push({x:s[0]+0.5,y:y+1.6,z:s[1]+0.5,taken:false}); });
+  for(let i=0;i<14;i++) clouds.push({x:(hash2(i,1)-0.5)*140, y:26+hash2(i,2)*8, z:(hash2(i,3)-0.5)*140, w:8+hash2(i,4)*10, d:5+hash2(i,5)*6, speed:0.6+hash2(i,6)*0.8});
+  meshDirty=true;
+}
+
+// ---------- mesh building (face-culled) ----------
+const FACES=[
+ {n:[1,0,0],  shade:0.62, v:[[1,0,1],[1,1,1],[1,1,0],[1,0,0]]},
+ {n:[-1,0,0], shade:0.62, v:[[0,0,0],[0,1,0],[0,1,1],[0,0,1]]},
+ {n:[0,1,0],  shade:1.0,  v:[[0,1,1],[1,1,1],[1,1,0],[0,1,0]]},
+ {n:[0,-1,0], shade:0.5,  v:[[0,0,0],[1,0,0],[1,0,1],[0,0,1]]},
+ {n:[0,0,1],  shade:0.8,  v:[[0,0,1],[0,1,1],[1,1,1],[1,0,1]]},
+ {n:[0,0,-1], shade:0.8,  v:[[1,0,0],[1,1,0],[0,1,0],[0,0,0]]}
+];
+function tileUV(tile){ const tx=tile%16, ty=Math.floor(tile/16); return [tx/16, ty/16, (tx+1)/16, (ty+1)/16]; }
+function pushFace(arr,x,y,z,face,tile,shadeMul){
+  const f=FACES[face], uv=tileUV(tile), e=0.001;
+  const u0=uv[0]+e, v0=uv[1]+e, u1=uv[2]-e, v1=uv[3]-e;
+  const uvs=[[u0,v1],[u0,v0],[u1,v0],[u1,v1]];
+  const idx=[0,1,2, 0,2,3];
+  for(const i of idx){ const v=f.v[i]; arr.push(x+v[0],y+v[1],z+v[2], uvs[i][0],uvs[i][1], f.shade*(shadeMul||1)); }
+}
+function pushCube(arr,x,y,z,type,s){
+  s=s||1; const o=(1-s)/2;
+  for(let f=0;f<6;f++){
+    const fc=FACES[f], tile=tileFor(type,f), uv=tileUV(tile), e=0.001;
+    const u0=uv[0]+e,v0=uv[1]+e,u1=uv[2]-e,v1=uv[3]-e;
+    const uvs=[[u0,v1],[u0,v0],[u1,v0],[u1,v1]]; const idx=[0,1,2,0,2,3];
+    for(const i of idx){ const v=fc.v[i]; arr.push(x+o+v[0]*s, y+o+v[1]*s, z+o+v[2]*s, uvs[i][0],uvs[i][1], fc.shade); }
+  }
+}
+function buildWorldMesh(){
+  const arr=[];
+  world.forEach((type,k)=>{
+    const p=k.split(','); const x=+p[0],y=+p[1],z=+p[2];
+    if(type===B.SAPLING){ pushCube(arr,x,y,z,type,0.55); return; }
+    for(let f=0;f<6;f++){
+      const n=FACES[f].n, nb=getB(x+n[0],y+n[1],z+n[2]);
+      if(nb===B.AIR||nb===B.SAPLING||(nb===B.LEAVES&&type!==B.LEAVES)) pushFace(arr,x,y,z,f,tileFor(type,f));
+    }
+  });
+  gl.bindBuffer(gl.ARRAY_BUFFER,worldBuf);
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(arr),gl.STATIC_DRAW);
+  worldVertCount=arr.length/6; meshDirty=false;
+}
+function bindAttribs(){
+  gl.enableVertexAttribArray(aPos); gl.enableVertexAttribArray(aUV); gl.enableVertexAttribArray(aShade);
+  gl.vertexAttribPointer(aPos,3,gl.FLOAT,false,24,0);
+  gl.vertexAttribPointer(aUV,2,gl.FLOAT,false,24,12);
+  gl.vertexAttribPointer(aShade,1,gl.FLOAT,false,24,20);
+}
+
+// ---------- player ----------
+const player={ x:0.5,y:16,z:0.5, vx:0,vy:0,vz:0, yaw:0, pitch:-0.1, onGround:false, w:0.32, h:1.8, eye:1.62 };
+function resetPlayer(){ const y=surfaceY(0,0); player.x=0.5; player.y=(y>-50?y+1.01:16); player.z=0.5; player.vx=player.vy=player.vz=0; player.yaw=0.6; player.pitch=-0.08; }
+function collides(px,py,pz){
+  const x0=Math.floor(px-player.w), x1=Math.floor(px+player.w);
+  const y0=Math.floor(py), y1=Math.floor(py+player.h-0.001);
+  const z0=Math.floor(pz-player.w), z1=Math.floor(pz+player.w);
+  for(let x=x0;x<=x1;x++) for(let y=y0;y<=y1;y++) for(let z=z0;z<=z1;z++)
+    if(isSolidType(getB(x,y,z))) return true;
+  return false;
+}
+const keys={};
+function stepPlayer(dt){
+  const speed=keys['shift']?7.2:4.6;
+  const sy=Math.sin(player.yaw), cy=Math.cos(player.yaw);
+  let mx=0,mz=0;
+  if(keys['w']){ mx+=-sy; mz+=-cy; } if(keys['s']){ mx+=sy; mz+=cy; }
+  if(keys['a']){ mx+=-cy; mz+=sy; } if(keys['d']){ mx+=cy; mz+=-sy; }
+  const ml=Math.hypot(mx,mz); if(ml>0){ mx=mx/ml*speed; mz=mz/ml*speed; }
+  player.vx=mx; player.vz=mz;
+  player.vy-=26*dt; if(player.vy<-38) player.vy=-38;
+  if(keys[' ']&&player.onGround){ player.vy=8.6; player.onGround=false; }
+  // axis-by-axis movement with AABB collision
+  player.x+=player.vx*dt; if(collides(player.x,player.y,player.z)){ player.x-=player.vx*dt;
+    while(!collides(player.x+Math.sign(player.vx)*0.01,player.y,player.z)) player.x+=Math.sign(player.vx)*0.01; }
+  player.z+=player.vz*dt; if(collides(player.x,player.y,player.z)){ player.z-=player.vz*dt;
+    while(!collides(player.x,player.y,player.z+Math.sign(player.vz)*0.01)) player.z+=Math.sign(player.vz)*0.01; }
+  player.y+=player.vy*dt; player.onGround=false;
+  if(collides(player.x,player.y,player.z)){
+    if(player.vy<0){ while(!collides(player.x,player.y-0.01,player.z)) player.y-=0.01; player.onGround=true; }
+    else { while(!collides(player.x,player.y+0.01,player.z)) player.y+=0.01; }
+    player.vy=0;
+  }
+}
+
+// ---------- voxel raycast (DDA) ----------
+function raycast(maxDist){
+  const o=[player.x, player.y+player.eye, player.z], d=viewDir(player.yaw,player.pitch);
+  let x=Math.floor(o[0]), y=Math.floor(o[1]), z=Math.floor(o[2]);
+  const step=[Math.sign(d[0]),Math.sign(d[1]),Math.sign(d[2])];
+  const tDelta=[Math.abs(1/(d[0]||1e-9)),Math.abs(1/(d[1]||1e-9)),Math.abs(1/(d[2]||1e-9))];
+  const frac=[o[0]-x,o[1]-y,o[2]-z];
+  let tMax=[ step[0]>0?(1-frac[0])*tDelta[0]:frac[0]*tDelta[0],
+             step[1]>0?(1-frac[1])*tDelta[1]:frac[1]*tDelta[1],
+             step[2]>0?(1-frac[2])*tDelta[2]:frac[2]*tDelta[2] ];
+  let face=[0,0,0], t=0;
+  for(let i=0;i<128;i++){
+    const type=getB(x,y,z);
+    if(type!==B.AIR && i>0) return {x:x,y:y,z:z,face:face,type:type,dist:t};
+    if(tMax[0]<tMax[1]&&tMax[0]<tMax[2]){ x+=step[0]; t=tMax[0]; tMax[0]+=tDelta[0]; face=[-step[0],0,0]; }
+    else if(tMax[1]<tMax[2]){ y+=step[1]; t=tMax[1]; tMax[1]+=tDelta[1]; face=[0,-step[1],0]; }
+    else { z+=step[2]; t=tMax[2]; tMax[2]+=tDelta[2]; face=[0,0,-step[2]]; }
+    if(t>maxDist) return null;
+  }
+  return null;
+}
+function rayHitsShard(maxDist){
+  const o=[player.x, player.y+player.eye, player.z], d=viewDir(player.yaw,player.pitch);
+  let best=null,bd=maxDist;
+  for(const s of shards){ if(s.taken) continue;
+    const cx=s.x-o[0], cy=s.y-o[1], cz=s.z-o[2];
+    const t=cx*d[0]+cy*d[1]+cz*d[2]; if(t<0||t>bd) continue;
+    const px=o[0]+d[0]*t, py=o[1]+d[1]*t, pz=o[2]+d[2]*t;
+    if(Math.hypot(px-s.x,py-s.y,pz-s.z)<0.55){ best=s; bd=t; }
+  }
+  return best;
+}
+
+// ---------- inventory / hotbar ----------
+const ITEMS=[
+ {id:'dirt',  name:'Dirt',  ico:'🟫', block:B.DIRT},
+ {id:'stone', name:'Stone', ico:'🪨', block:B.STONE},
+ {id:'plank', name:'Plank', ico:'🪵', block:B.PLANK},
+ {id:'log',   name:'Log',   ico:'🌲', block:B.LOG},
+ {id:'seed',  name:'Seed',  ico:'🌱', block:B.SAPLING}
+];
+let inv={dirt:6,stone:0,plank:4,log:0,seed:3};
+let sel=0;
+const hotbarEl=document.getElementById('hotbar');
+function renderHotbar(){
+  hotbarEl.innerHTML='';
+  ITEMS.forEach((it,i)=>{
+    const d=document.createElement('div'); d.className='slot'+(i===sel?' sel':'');
+    d.innerHTML='<span class="num">'+(i+1)+'</span><span class="ico">'+it.ico+'</span><span>'+it.name+'</span><span class="cnt">'+(inv[it.id]||0)+'</span>';
+    hotbarEl.appendChild(d);
+  });
+}
+function addInv(id,n){ inv[id]=(inv[id]||0)+n; renderHotbar(); }
+let toastTimer=null;
+function toast(msg){ const el=document.getElementById('toast'); el.textContent=msg; el.style.opacity=1;
+  clearTimeout(toastTimer); toastTimer=setTimeout(()=>el.style.opacity=0,2600); }
+
+// ---------- actions ----------
+function collectShard(s){
+  if(s.taken) return; s.taken=true; shardsGot++; SFX.shard();
+  document.getElementById('shardCount').textContent=shardsGot+' / '+SHARD_TOTAL;
+  toast('✨ Sky Shard collected! '+shardsGot+' / '+SHARD_TOTAL);
+  if(shardsGot>=SHARD_TOTAL) endGame(true,'All 8 Sky Shards recovered in '+fmtTime(elapsed)+' with '+Math.round(integrity())+'% of the island remaining.');
+}
+function integrity(){ return clamp(currentR/ISLAND_R*100,0,100); }
+function breakBlock(){
+  const sh=rayHitsShard(6); if(sh){ collectShard(sh); return; }
+  const hit=raycast(6); if(!hit) return;
+  if(hit.type===B.BEDROCK){ toast('Bedrock is unbreakable.'); return; }
+  setB(hit.x,hit.y,hit.z,B.AIR); SFX.breakB();
+  if(hit.type===B.GRASS||hit.type===B.DIRT||hit.type===B.SAND) addInv('dirt',1);
+  else if(hit.type===B.STONE) addInv('stone',1);
+  else if(hit.type===B.PLANK) addInv('plank',1);
+  else if(hit.type===B.LOG) addInv('log',1);
+  else if(hit.type===B.SAPLING){ addInv('seed',1); saplings=saplings.filter(s=>!(s.x===hit.x&&s.y===hit.y&&s.z===hit.z)); }
+  else if(hit.type===B.LEAVES){ if(Math.random()<0.35){ addInv('seed',1); toast('🌱 A seed dropped from the leaves!'); } }
+}
+function placeBlock(){
+  const hit=raycast(6); if(!hit) return;
+  const it=ITEMS[sel]; if((inv[it.id]||0)<=0){ toast('No '+it.name+' left — harvest more!'); return; }
+  const tx=hit.x+hit.face[0], ty=hit.y+hit.face[1], tz=hit.z+hit.face[2];
+  if(getB(tx,ty,tz)!==B.AIR) return;
+  if(it.id==='seed'){
+    const below=getB(tx,ty-1,tz);
+    if(below!==B.GRASS&&below!==B.DIRT){ toast('Seeds need grass or dirt below.'); return; }
+    setB(tx,ty,tz,B.SAPLING); saplings.push({x:tx,y:ty,z:tz,growAt:elapsed+9+Math.random()*6});
+    inv.seed--; renderHotbar(); SFX.plant(); toast('🌱 Seed planted — it will grow into a tree.'); return;
+  }
+  // don't place inside the player
+  const px0=player.x-player.w, px1=player.x+player.w, py0=player.y, py1=player.y+player.h, pz0=player.z-player.w, pz1=player.z+player.w;
+  if(tx+1>px0&&tx<px1&&ty+1>py0&&ty<py1&&tz+1>pz0&&tz<pz1) return;
+  setB(tx,ty,tz,it.block); inv[it.id]--; renderHotbar(); SFX.place();
+}
+
+// ---------- collapse (Twist 1) & growth (Twist 2) ----------
+function collapseRing(){
+  if(currentR<=0) return;
+  const inner=currentR-1; let removed=0;
+  const doomed=[];
+  world.forEach((type,k)=>{ const p=k.split(','); const x=+p[0],z=+p[2];
+    const d=Math.hypot(x,z); if(d>inner&&d<=currentR+0.5) doomed.push([x,+p[1],z,type]); });
+  for(const d of doomed){ world.delete(key3(d[0],d[1],d[2])); removed++;
+    if(falling.length<260 && Math.random()<0.55) falling.push({x:d[0],y:d[1],z:d[2],type:d[3],vy:-1-Math.random()*2}); }
+  saplings=saplings.filter(s=>getB(s.x,s.y,s.z)===B.SAPLING);
+  currentR=inner; meshDirty=true;
+  const pct=Math.round(integrity());
+  document.getElementById('integrityPct').textContent=pct+'%';
+  const bar=document.getElementById('integrityBar'); bar.style.width=pct+'%';
+  bar.style.background=pct>55?'linear-gradient(90deg,#57e389,#b7f26d)':(pct>28?'linear-gradient(90deg,#ffb52e,#ffe27a)':'linear-gradient(90deg,#ff5a3c,#ff9d5c)');
+  const warn=document.getElementById('warn'); warn.style.opacity=1; setTimeout(()=>warn.style.opacity=0,1800);
+  SFX.warn(); toast('The outer ring crumbles away! Island at '+pct+'%.');
+  if(currentR<=0 && state==='playing') endGame(false,'The island crumbled to nothing after '+fmtTime(elapsed)+'. You had '+shardsGot+' / '+SHARD_TOTAL+' shards.');
+}
+function growSaplings(){
+  for(let i=saplings.length-1;i>=0;i--){ const s=saplings[i];
+    if(getB(s.x,s.y,s.z)!==B.SAPLING){ saplings.splice(i,1); continue; }
+    if(elapsed>=s.growAt){ world.delete(key3(s.x,s.y,s.z)); plantTree(s.x,s.y-1,s.z); saplings.splice(i,1); SFX.grow(); toast('🌳 A seed grew into a block-tree! Harvest its logs.'); }
+  }
+}
+
+// ---------- game flow ----------
+function show(id){ ['titleScreen','pauseScreen','winScreen','loseScreen'].forEach(x=>document.getElementById(x).classList.toggle('hidden',x!==id)); }
+function startGame(){
+  genWorld(); resetPlayer(); inv={dirt:6,stone:0,plank:4,log:0,seed:3}; sel=0;
+  document.getElementById('shardCount').textContent='0 / '+SHARD_TOTAL;
+  document.getElementById('integrityPct').textContent='100%';
+  document.getElementById('integrityBar').style.width='100%';
+  document.getElementById('timer').textContent='0:00';
+  renderHotbar(); state='playing'; show(null);
+  document.getElementById('hud').classList.remove('hidden');
+  toast('Collect 8 Sky Shards before the island crumbles! Bridge to the satellite islets.');
+}
+function endGame(won,msg){
+  if(state!=='playing') return; state=won?'won':'lost';
+  if(document.pointerLockElement) document.exitPointerLock();
+  if(won){ SFX.win(); document.getElementById('winStats').textContent=msg; show('winScreen'); }
+  else { SFX.lose(); document.getElementById('loseStats').textContent=msg; show('loseScreen'); }
+}
+
+// ---------- input ----------
+document.addEventListener('keydown',e=>{
+  const k=e.key.toLowerCase(); keys[k]=true; if(e.key===' ') keys[' ']=true;
+  if([' ','arrowup','arrowdown'].includes(k)||e.key===' ') e.preventDefault();
+  if(k>='1'&&k<='5'){ sel=+k-1; renderHotbar(); }
+});
+document.addEventListener('keyup',e=>{ keys[e.key.toLowerCase()]=false; if(e.key===' ') keys[' ']=false; });
+document.addEventListener('wheel',e=>{ if(state!=='playing') return; sel=(sel+(e.deltaY>0?1:ITEMS.length-1))%ITEMS.length; renderHotbar(); });
+document.addEventListener('mousemove',e=>{
+  if(document.pointerLockElement!==canvas||state!=='playing') return;
+  player.yaw-=e.movementX*0.0024; player.pitch=clamp(player.pitch-e.movementY*0.0024,-1.45,1.45);
+});
+let mouseDown={0:false,2:false}, actionCooldown=0;
+document.addEventListener('mousedown',e=>{
+  if(state!=='playing'||document.pointerLockElement!==canvas) return;
+  mouseDown[e.button]=true; actionCooldown=0;
+});
+document.addEventListener('mouseup',e=>{ mouseDown[e.button]=false; });
+document.addEventListener('contextmenu',e=>e.preventDefault());
+document.addEventListener('pointerlockchange',()=>{
+  if(document.pointerLockElement!==canvas && state==='playing'){ state='paused'; show('pauseScreen'); }
+});
+function lockPointer(){ audio(); canvas.requestPointerLock(); }
+document.getElementById('playBtn').addEventListener('click',()=>{ startGame(); lockPointer(); });
+document.getElementById('resumeBtn').addEventListener('click',()=>{ state='playing'; show(null); lockPointer(); });
+['restartBtn1','restartBtn2','restartBtn3'].forEach(id=>document.getElementById(id).addEventListener('click',()=>{ startGame(); lockPointer(); }));
+
+// ---------- rendering ----------
+function drawBuffer(buf,mode,count){
+  gl.bindBuffer(gl.ARRAY_BUFFER,buf); bindAttribs(); gl.drawArrays(mode,0,count);
+}
+function render(now){
+  gl.clearColor(SKY[0],SKY[1],SKY[2],1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  const eyeY=player.y+player.eye;
+  const proj=matPerspective(1.25,canvas.width/Math.max(1,canvas.height),0.08,220);
+  const view=matView(player.x,eyeY,player.z,player.yaw,player.pitch);
+  gl.uniformMatrix4fv(uMVP,false,matMul(proj,view));
+  gl.uniform3f(uCam,player.x,eyeY,player.z); gl.uniform1f(uAlpha,1);
+  if(meshDirty) buildWorldMesh();
+  drawBuffer(worldBuf,gl.TRIANGLES,worldVertCount);
+  // dynamic: shards (bobbing), falling blocks, clouds
+  const dyn=[]; const t=now*0.001;
+  for(const s of shards){ if(s.taken) continue;
+    const bob=Math.sin(t*2.2+s.x)*0.14;
+    // small glowing cube built from shard tile on every face
+    const arr=[]; const sc=0.42, o=(1-sc)/2;
+    for(let f=0;f<6;f++){ const fc=FACES[f], uv=tileUV(TILE.SHARD), e=0.001;
+      const u0=uv[0]+e,v0=uv[1]+e,u1=uv[2]-e,v1=uv[3]-e;
+      const uvs=[[u0,v1],[u0,v0],[u1,v0],[u1,v1]]; const idx=[0,1,2,0,2,3];
+      for(const i of idx){ const v=fc.v[i]; arr.push(s.x-0.5+o+v[0]*sc, s.y-0.5+o+v[1]*sc+bob, s.z-0.5+o+v[2]*sc, uvs[i][0],uvs[i][1], 1.35); } }
+    for(const v of arr) dyn.push(v);
+  }
+  for(const f of falling) pushCube(dyn,f.x,f.y,f.z,f.type,1);
+  gl.bindBuffer(gl.ARRAY_BUFFER,dynBuf);
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(dyn),gl.DYNAMIC_DRAW);
+  drawBuffer(dynBuf,gl.TRIANGLES,dyn.length/6);
+  // clouds: flat white slabs (shard tile would be wrong; use plank tile tinted bright via shade>1 is capped by texture color — use sand tile)
+  const cl=[];
+  for(const c of clouds){ const y=c.y;
+    const x0=c.x-c.w/2, x1=c.x+c.w/2, z0=c.z-c.d/2, z1=c.z+c.d/2;
+    const uv=tileUV(TILE.SAND);
+    const quad=[[x0,y,z1,uv[0],uv[3]],[x1,y,z1,uv[2],uv[3]],[x1,y,z0,uv[2],uv[1]],[x0,y,z1,uv[0],uv[3]],[x1,y,z0,uv[2],uv[1]],[x0,y,z0,uv[0],uv[1]]];
+    for(const q of quad) cl.push(q[0],q[1],q[2],q[3],q[4],1.6);
+  }
+  gl.disable(gl.CULL_FACE);
+  gl.bindBuffer(gl.ARRAY_BUFFER,dynBuf);
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(cl),gl.DYNAMIC_DRAW);
+  drawBuffer(dynBuf,gl.TRIANGLES,cl.length/6);
+  gl.enable(gl.CULL_FACE);
+  // highlight targeted block
+  if(state==='playing'){
+    const hit=raycast(6);
+    if(hit){ const x=hit.x,y=hit.y,z=hit.z,e=0.002;
+      const c=[[x-e,y-e,z-e],[x+1+e,y-e,z-e],[x+1+e,y-e,z+1+e],[x-e,y-e,z+1+e],[x-e,y+1+e,z-e],[x+1+e,y+1+e,z-e],[x+1+e,y+1+e,z+1+e],[x-e,y+1+e,z+1+e]];
+      const edges=[[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+      const la=[]; const uv=tileUV(TILE.BEDROCK);
+      for(const ed of edges) for(const ci of ed) la.push(c[ci][0],c[ci][1],c[ci][2],uv[0],uv[1],1.8);
+      gl.bindBuffer(gl.ARRAY_BUFFER,hlBuf);
+      gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(la),gl.DYNAMIC_DRAW);
+      drawBuffer(hlBuf,gl.LINES,la.length/6);
+    }
+  }
+}
+
+// ---------- main loop ----------
+let lastT=performance.now();
+function loop(now){
+  requestAnimationFrame(loop);
+  const dt=clamp((now-lastT)/1000,0,0.05); lastT=now;
+  if(state==='playing'){
+    elapsed+=dt;
+    document.getElementById('timer').textContent=fmtTime(elapsed);
+    stepPlayer(dt);
+    // shard pickup by proximity
+    for(const s of shards){ if(!s.taken && Math.hypot(player.x-s.x,(player.y+0.9)-s.y,player.z-s.z)<1.35) collectShard(s); }
+    // hold-to-break / place
+    actionCooldown-=dt;
+    if(actionCooldown<=0){ if(mouseDown[0]){ breakBlock(); actionCooldown=0.24; } else if(mouseDown[2]){ placeBlock(); actionCooldown=0.24; } }
+    // collapse timer
+    collapseTimer+=dt;
+    if(collapseTimer>=COLLAPSE_EVERY){ collapseTimer=0; collapseRing(); }
+    growSaplings();
+    if(player.y<-24){ SFX.fall(); endGame(false,'You fell into the void after '+fmtTime(elapsed)+' with '+shardsGot+' / '+SHARD_TOTAL+' shards.'); }
+  }
+  // falling blocks always animate
+  for(let i=falling.length-1;i>=0;i--){ const f=falling[i]; f.vy-=14*dt; f.y+=f.vy*dt; if(f.y<-34) falling.splice(i,1); }
+  for(const c of clouds){ c.x+=c.speed*dt; if(c.x>90) c.x=-90; }
+  render(now);
+}
+genWorld(); resetPlayer(); renderHotbar();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
