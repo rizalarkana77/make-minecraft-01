@@ -1,5 +1,9 @@
 # SKYSHARD ISLES
 
+[![make.fun · make-minecraft-01](https://make.fun/badge/make-minecraft-01.svg)](https://make.fun/bounty/make-minecraft-01?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
+[![rank](https://make.fun/badge/make-minecraft-01/rizalarkana77/make-minecraft-01/rank.svg)](https://make.fun/bounty/make-minecraft-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
+[![reward](https://make.fun/badge/make-minecraft-01/rizalarkana77/make-minecraft-01/reward.svg)](https://make.fun/bounty/make-minecraft-01?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
+
 A first-person **voxel sandbox** that runs in a desktop browser — built for the
 make.fun competition **make-minecraft-01** ("Make Minecraft (with a twist!)").
 It is a remix of the genre, never a copy: its own name, blocks, world, art and
