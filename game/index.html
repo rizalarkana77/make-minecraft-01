@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SKYSHARD ISLES — a crumbling voxel sandbox</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#8ec9e8;font-family:Verdana,Geneva,sans-serif}
+  #gl{position:absolute;inset:0;width:100%;height:100%;display:block}
+  .overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;text-align:center;z-index:5}
+  #title{background:linear-gradient(rgba(20,40,70,.25),rgba(20,40,70,.55))}
+  #title h1{font-size:64px;letter-spacing:4px;margin:0 0 6px;text-shadow:0 4px 0 #2b5d8a,0 8px 18px rgba(0,0,0,.45)}
+  #title h2{font-size:18px;font-weight:normal;margin:0 0 22px;text-shadow:0 2px 6px rgba(0,0,0,.5)}
+  #title p{max-width:560px;line-height:1.5;text-shadow:0 1px 4px rgba(0,0,0,.6)}
+  .btn{background:#ffb43a;color:#3a2400;border:0;border-radius:10px;padding:14px 42px;font-size:20px;font-weight:bold;cursor:pointer;box-shadow:0 4px 0 #c47f12;margin-top:14px}
+  .btn:hover{background:#ffc35e}
+  #hud{position:absolute;top:0;left:0;right:0;display:none;justify-content:space-between;padding:12px 16px;color:#fff;z-index:4;pointer-events:none}
+  .pill{background:rgba(10,30,55,.55);border-radius:10px;padding:8px 14px;font-size:16px;text-shadow:0 1px 2px #000}
+  #integrityWrap{width:220px;height:12px;background:rgba(0,0,0,.45);border-radius:6px;margin-top:5px;overflow:hidden}
+  #integrity{height:100%;width:100%;background:linear-gradient(90deg,#ff5a4e,#ffb43a,#7ee787)}
+  #cross{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#fff;font-size:22px;z-index:4;display:none;text-shadow:0 0 4px #000;pointer-events:none}
+  #hotbar{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);display:none;gap:6px;z-index:4;pointer-events:none}
+  .slot{width:52px;height:52px;border-radius:8px;background:rgba(10,30,55,.55);border:2px solid rgba(255,255,255,.35);color:#fff;font-size:10px;display:flex;flex-direction:column;align-items:center;justify-content:center}
+  .slot.sel{border-color:#ffb43a;background:rgba(90,60,10,.65)}
+  .slot b{font-size:13px}
+  #end{display:none;background:rgba(10,20,40,.55)}
+  #end h1{font-size:52px;margin:0 0 8px;text-shadow:0 4px 14px rgba(0,0,0,.6)}
+  #msg{position:absolute;bottom:84px;left:50%;transform:translateX(-50%);color:#fff;font-size:17px;z-index:4;text-shadow:0 2px 6px rgba(0,0,0,.7);pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="hud">
+  <div class="pill">&#128142; Sky Shards: <b id="shards">0 / 8</b></div>
+  <div class="pill">Island integrity<div id="integrityWrap"><div id="integrity"></div></div></div>
+  <div class="pill" id="clock">0:00</div>
+</div>
+<div id="cross">+</div>
+<div id="hotbar"></div>
+<div id="msg"></div>
+<div id="title" class="overlay">
+  <h1>SKYSHARD ISLES</h1>
+  <h2>a voxel sandbox on an island that is falling apart</h2>
+  <p>The sky-isle beneath you <b>crumbles from its edges</b> every few seconds.
+  Mine blocks, plant <b>seeds that grow into block-trees</b>, build bridges out to the
+  satellite islets and recover all <b>8 Sky Shards</b> before the island is gone — or you fall with it.</p>
+  <p>WASD move &middot; mouse look &middot; Space jump &middot; left click mine &middot; right click place &middot; 1-8 / wheel select block</p>
+  <button class="btn" id="play">PLAY</button>
+</div>
+<div id="end" class="overlay">
+  <h1 id="endTitle">YOU WIN</h1>
+  <p id="endText"></p>
+  <button class="btn" id="again">PLAY AGAIN</button>
+</div>
+<script>
+'use strict';
+// ============================== SKYSHARD ISLES ==============================
+// A first-person voxel sandbox with two bent rules:
+//  1) the island crumbles inward from its edges, ring by ring;
+//  2) planted seeds grow into block-trees you can harvest for building.
+// Goal: recover 8 Sky Shards from satellite islets before the island
+// integrity reaches zero or you fall into the void.
+// ==========================================================================
+const W = 64, H = 32, D = 64;
+const world = new Uint8Array(W * H * D);
+const idx = (x, y, z) => x + W * (z + D * y);
+const inWorld = (x, y, z) => x >= 0 && x < W && y >= 0 && y < H && z >= 0 && z < D;
+const getB = (x, y, z) => inWorld(x, y, z) ? world[idx(x, y, z)] : 0;
+const setB = (x, y, z, v) => { if (inWorld(x, y, z)) world[idx(x, y, z)] = v; };
+
+// Block ids
+const AIR=0, LOAM=1, MOSS=2, SLATE=3, WOOD=4, LEAF=5, SHARD=6, SEED=7, DUST=8, PLANK=9;
+const BLOCK_NAMES = {1:'Loam',2:'Moss',3:'Slate',4:'Wood',5:'Leaf',6:'Sky Shard',7:'Seed',8:'Dust',9:'Plank'};
+const PLACEABLE = [LOAM, MOSS, SLATE, WOOD, PLANK, LEAF, DUST, SEED];
+
+// deterministic rng + value noise for terrain
+let seedState = 1337;
+function rnd(){ seedState = (seedState * 1103515245 + 12345) & 0x7fffffff; return seedState / 0x7fffffff; }
+function hash2(x, z){ let h = (x * 374761393 + z * 668265263) ^ 0x5bf03635; h = (h ^ (h >> 13)) * 1274126177; return ((h ^ (h >> 16)) >>> 0) / 4294967295; }
+function noise2(x, z){
+  const xi = Math.floor(x), zi = Math.floor(z), xf = x - xi, zf = z - zi;
+  const s = t => t * t * (3 - 2 * t);
+  const a = hash2(xi, zi), b = hash2(xi + 1, zi), c = hash2(xi, zi + 1), d = hash2(xi + 1, zi + 1);
+  return a + (b - a) * s(xf) + (c - a) * s(zf) + (a - b - c + d) * s(xf) * s(zf);
+}
+
+const CENTER = 32;
+let islandColumns = [];       // {x,z,dist} sorted far -> near, for crumbling
+let initialColumns = 0;
+let crumblePtr = 0;
+let seedlings = [];           // {x,y,z,t}
+let shardsTotal = 8;
+
+function growTree(x, y, z){
+  const trunk = 3 + Math.floor(rnd() * 2);
+  for (let i = 0; i < trunk; i++) setB(x, y + i, z, WOOD);
+  const top = y + trunk;
+  for (let dy = -1; dy <= 1; dy++)
+    for (let dx = -2; dx <= 2; dx++)
+      for (let dz = -2; dz <= 2; dz++){
+        if (dx === 0 && dz === 0 && dy < 1) continue;
+        if (Math.abs(dx) === 2 && Math.abs(dz) === 2 && rnd() < 0.6) continue;
+        if (getB(x + dx, top + dy, z + dz) === AIR) setB(x + dx, top + dy, z + dz, LEAF);
+      }
+  setB(x, top + 1, z, LEAF);
+}
+
+function makeIslet(cx, cz, topY, radius, withShard){
+  for (let x = Math.floor(cx - radius - 1); x <= cx + radius + 1; x++)
+    for (let z = Math.floor(cz - radius - 1); z <= cz + radius + 1; z++){
+      const d = Math.hypot(x - cx, z - cz) + noise2(x * 0.35, z * 0.35) * 1.2;
+      if (d > radius) continue;
+      const depth = Math.max(1, Math.round((radius - d) * 0.9) + 1);
+      for (let y = topY - depth; y <= topY; y++){
+        const t = y === topY ? MOSS : (y > topY - 3 ? LOAM : SLATE);
+        setB(x, y, z, t);
+      }
+    }
+  if (withShard){
+    setB(Math.round(cx), topY + 1, Math.round(cz), SLATE);
+    setB(Math.round(cx), topY + 2, Math.round(cz), SHARD);
+  }
+}
+
+function generateWorld(){
+  world.fill(0); seedlings = []; islandColumns = []; crumblePtr = 0;
+  seedState = 1337;
+  // main island: noisy disc, cone underside
+  for (let x = 0; x < W; x++)
+    for (let z = 0; z < D; z++){
+      const dist = Math.hypot(x - CENTER, z - CENTER);
+      const edge = 19 + noise2(x * 0.12, z * 0.12) * 3.5;
+      if (dist > edge) continue;
+      const topY = 11 + Math.round(noise2(x * 0.16, z * 0.16) * 2.4) + (dist < 5 ? 1 : 0);
+      const depth = Math.max(2, Math.round((edge - dist) * 0.55) + 2);
+      for (let y = topY - depth; y <= topY; y++){
+        let t = SLATE;
+        if (y === topY) t = MOSS; else if (y > topY - 3) t = LOAM;
+        if (y === topY && hash2(x * 3, z * 3) > 0.93) t = DUST;
+        setB(x, y, z, t);
+      }
+      islandColumns.push({x, z, dist});
+    }
+  islandColumns.sort((a, b) => b.dist - a.dist);
+  initialColumns = islandColumns.length;
+  // pre-grown trees
+  const treeSpots = [[26,27],[37,35],[30,39],[40,28],[24,34]];
+  for (const [tx, tz] of treeSpots){
+    let ty = H - 1; while (ty > 0 && getB(tx, ty, tz) === AIR) ty--;
+    if (getB(tx, ty, tz) === MOSS) growTree(tx, ty + 1, tz);
+  }
+  // 8 satellite islets with shards
+  const islets = [
+    [32, 4, 15, 3.2], [55, 10, 19, 2.6], [59, 34, 13, 3.4], [52, 55, 21, 2.4],
+    [30, 59, 16, 3.0], [7, 52, 14, 2.8], [4, 28, 20, 2.5], [11, 8, 17, 3.1]
+  ];
+  for (const [cx, cz, ty, r] of islets) makeIslet(cx, cz, ty, r, true);
+}
+
+// ---------------- texture atlas (procedural, drawn at runtime) ----------------
+// 4x4 tiles of 16px. Tile ids:
+// 0 loam, 1 moss-top, 2 moss-side, 3 slate, 4 wood-side, 5 wood-top,
+// 6 leaf, 7 shard, 8 seed, 9 dust, 10 plank, 11 cloud
+function makeAtlas(){
+  const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+  const g = c.getContext('2d');
+  function tile(id, base, speck, n){
+    const ox = (id % 4) * 16, oy = Math.floor(id / 4) * 16;
+    g.fillStyle = base; g.fillRect(ox, oy, 16, 16);
+    for (let i = 0; i < (n || 46); i++){
+      g.fillStyle = speck[Math.floor(rnd() * speck.length)];
+      g.fillRect(ox + Math.floor(rnd() * 15), oy + Math.floor(rnd() * 15), 1 + Math.floor(rnd() * 2), 1 + Math.floor(rnd() * 2));
+    }
+  }
+  seedState = 4242;
+  tile(0, '#7a5230', ['#654326', '#8f633c', '#5b3a20']);
+  tile(1, '#57a047', ['#6cbb58', '#478a39', '#7cc96a']);
+  tile(2, '#7a5230', ['#654326', '#8f633c']); g.fillStyle = '#57a047'; g.fillRect(32, 0, 16, 4);
+  tile(3, '#7d838c', ['#6a7078', '#9298a1', '#5c6169']);
+  tile(4, '#6b4a2a', ['#573b20', '#7f5a35']); g.fillStyle = '#4e3319'; g.fillRect(0, 16, 3, 16); g.fillRect(8, 16, 3, 16);
+  tile(5, '#a07a45', ['#8a6536', '#b48d55']); g.strokeStyle = '#6b4a2a'; g.strokeRect(20.5, 20.5, 7, 7);
+  tile(6, '#3f7d33', ['#529c42', '#2f6126', '#65b354'], 70);
+  tile(7, '#59e6f2', ['#b8fbff', '#2fb9cc', '#8ff3ff'], 30);
+  tile(8, '#4c8a3c', ['#6cbb58', '#38682c'], 22);
+  tile(9, '#d9c58f', ['#c9b078', '#ead9a8']);
+  tile(10, '#b08a52', ['#9c7643', '#c29c63']); g.fillStyle = '#8a6536'; g.fillRect(32, 32, 16, 2); g.fillRect(32, 40, 16, 2);
+  tile(11, '#ffffff', ['#f2f7ff', '#e4eefc'], 14);
+  return c;
+}
+// tile per block & face dir (0:+x 1:-x 2:+y 3:-y 4:+z 5:-z)
+function tileFor(block, dir){
+  switch (block){
+    case LOAM: return 0;
+    case MOSS: return dir === 2 ? 1 : (dir === 3 ? 0 : 2);
+    case SLATE: return 3;
+    case WOOD: return (dir === 2 || dir === 3) ? 5 : 4;
+    case LEAF: return 6;
+    case SHARD: return 7;
+    case SEED: return 8;
+    case DUST: return 9;
+    case PLANK: return 10;
+    default: return 0;
+  }
+}
+const FACES = [
+  { d: [1,0,0],  c: [[1,0,0],[1,1,0],[1,1,1],[1,0,1]], s: 0.78 },
+  { d: [-1,0,0], c: [[0,0,1],[0,1,1],[0,1,0],[0,0,0]], s: 0.78 },
+  { d: [0,1,0],  c: [[0,1,1],[1,1,1],[1,1,0],[0,1,0]], s: 1.0 },
+  { d: [0,-1,0], c: [[0,0,0],[1,0,0],[1,0,1],[0,0,1]], s: 0.55 },
+  { d: [0,0,1],  c: [[0,0,1],[1,0,1],[1,1,1],[0,1,1]], s: 0.88 },
+  { d: [0,0,-1], c: [[1,0,0],[0,0,0],[0,1,0],[1,1,0]], s: 0.88 }
+];
+const transparent = b => b === AIR || b === LEAF || b === SEED;
+
+// ---------------- WebGL setup ----------------
+const canvas = document.getElementById('gl');
+const gl = canvas.getContext('webgl', { antialias: true });
+gl.getExtension('OES_element_index_uint');
+function resize(){ canvas.width = innerWidth; canvas.height = innerHeight; gl.viewport(0, 0, canvas.width, canvas.height); }
+addEventListener('resize', resize); resize();
+
+const VS = `
+attribute vec3 pos; attribute vec2 uv; attribute float shade;
+uniform mat4 mvp; uniform vec3 camPos;
+varying vec2 vUv; varying float vShade; varying float vDist;
+void main(){
+  vUv = uv; vShade = shade;
+  vec4 wp = vec4(pos, 1.0);
+  vDist = distance(wp.xyz, camPos);
+  gl_Position = mvp * wp;
+}`;
+const FS = `
+precision mediump float;
+uniform sampler2D tex; uniform vec3 fogColor;
+varying vec2 vUv; varying float vShade; varying float vDist;
+void main(){
+  vec4 col = texture2D(tex, vUv);
+  float f = clamp((vDist - 26.0) / 55.0, 0.0, 1.0);
+  gl_FragColor = vec4(mix(col.rgb * vShade, fogColor, f), col.a);
+}`;
+function shader(type, src){ const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, shader(gl.VERTEX_SHADER, VS));
+gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog); gl.useProgram(prog);
+const aPos = gl.getAttribLocation(prog, 'pos'), aUv = gl.getAttribLocation(prog, 'uv'), aShade = gl.getAttribLocation(prog, 'shade');
+const uMvp = gl.getUniformLocation(prog, 'mvp'), uCam = gl.getUniformLocation(prog, 'camPos'), uFog = gl.getUniformLocation(prog, 'fogColor');
+const tex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, tex);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, makeAtlas());
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
+const SKY = [0.56, 0.79, 0.91];
+gl.clearColor(SKY[0], SKY[1], SKY[2], 1);
+gl.uniform3f(uFog, SKY[0], SKY[1], SKY[2]);
+
+// ---------------- mesh ----------------
+let meshBuf = null, meshCount = 0;
+function buildMesh(){
+  const pos = [], uv = [], sh = [], ind = [];
+  let vc = 0;
+  for (let y = 0; y < H; y++) for (let z = 0; z < D; z++) for (let x = 0; x < W; x++){
+    const b = world[idx(x, y, z)];
+    if (b === AIR) continue;
+    for (let f = 0; f < 6; f++){
+      const F = FACES[f];
+      const nb = getB(x + F.d[0], y + F.d[1], z + F.d[2]);
+      if (nb !== AIR && !(transparent(nb) && nb !== b)) continue;
+      if (b === LEAF && nb === LEAF) continue;
+      const t = tileFor(b, f);
+      const tu = (t % 4) / 4, tv = Math.floor(t / 4) / 4;
+      const inset = 0.002;
+      const uvs = [[tu + inset, tv + 0.25 - inset], [tu + 0.25 - inset, tv + 0.25 - inset], [tu + 0.25 - inset, tv + inset], [tu + inset, tv + inset]];
+      const shade = b === SHARD ? 1.25 : F.s;
+      for (let k = 0; k < 4; k++){
+        pos.push(x + F.c[k][0], y + F.c[k][1], z + F.c[k][2]);
+        uv.push(uvs[k][0], uvs[k][1]);
+        sh.push(shade);
+      }
+      ind.push(vc, vc + 1, vc + 2, vc, vc + 2, vc + 3);
+      vc += 4;
+    }
+  }
+  const data = new Float32Array(pos.length + uv.length + sh.length);
+  data.set(pos, 0); data.set(uv, pos.length); data.set(sh, pos.length + uv.length);
+  if (meshBuf) gl.deleteBuffer(meshBuf.v); 
+  const vb = gl.createBuffer(), ib = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(ind), gl.STATIC_DRAW);
+  meshBuf = { v: vb, i: ib, posLen: pos.length, uvLen: uv.length };
+  meshCount = ind.length;
+}
+// clouds: a few flat white boxes drifting (drawn with tile 11 via separate buffer)
+let cloudBuf = null, cloudCount = 0;
+function buildClouds(){
+  const pos = [], uv = [], sh = [], ind = []; let vc = 0;
+  seedState = 777;
+  for (let i = 0; i < 14; i++){
+    const cx = rnd() * 90 - 13, cy = 27 + rnd() * 3, cz = rnd() * 90 - 13;
+    const sx = 6 + rnd() * 9, sz = 4 + rnd() * 6;
+    const corners = [[cx, cy, cz + sz], [cx + sx, cy, cz + sz], [cx + sx, cy, cz], [cx, cy, cz]];
+    for (const c of corners){ pos.push(c[0], c[1], c[2]); uv.push(0.8, 0.6); sh.push(1.0); }
+    ind.push(vc, vc + 1, vc + 2, vc, vc + 2, vc + 3); vc += 4;
+    const b2 = [[cx, cy - 0.7, cz], [cx + sx, cy - 0.7, cz], [cx + sx, cy - 0.7, cz + sz], [cx, cy - 0.7, cz + sz]];
+    for (const c of b2){ pos.push(c[0], c[1], c[2]); uv.push(0.8, 0.6); sh.push(0.92); }
+    ind.push(vc, vc + 1, vc + 2, vc, vc + 2, vc + 3); vc += 4;
+  }
+  const data = new Float32Array(pos.length + uv.length + sh.length);
+  data.set(pos, 0); data.set(uv, pos.length); data.set(sh, pos.length + uv.length);
+  const vb = gl.createBuffer(), ib = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(ind), gl.STATIC_DRAW);
+  cloudBuf = { v: vb, i: ib, posLen: pos.length, uvLen: uv.length };
+  cloudCount = ind.length;
+}
+
+// matrices
+function perspective(fov, asp, n, f){
+  const t = 1 / Math.tan(fov / 2);
+  return new Float32Array([t / asp, 0, 0, 0, 0, t, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0]);
+}
+function viewMatrix(px, py, pz, yaw, pitch){
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  // forward = (-sin(yaw)*cos(pitch), sin(pitch)?? ) -> use lookAt basis
+  const fx = -sy * cp, fy = sp, fz = -cy * cp;
+  const rx = cy, ry = 0, rz = -sy;
+  const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
+  const m = new Float32Array(16);
+  m[0] = rx; m[1] = ux; m[2] = -fx; m[3] = 0;
+  m[4] = ry; m[5] = uy; m[6] = -fy; m[7] = 0;
+  m[8] = rz; m[9] = uz; m[10] = -fz; m[11] = 0;
+  m[12] = -(rx * px + ry * py + rz * pz);
+  m[13] = -(ux * px + uy * py + uz * pz);
+  m[14] = (fx * px + fy * py + fz * pz);
+  m[15] = 1;
+  return m;
+}
+function mul(a, b){
+  const o = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++){
+    let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k];
+    o[c * 4 + r] = s;
+  }
+  return o;
+}
+function drawBuffer(buf, count, mvp, cam){
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf.v);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buf.i);
+  gl.enableVertexAttribArray(aPos); gl.enableVertexAttribArray(aUv); gl.enableVertexAttribArray(aShade);
+  gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
+  gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 0, buf.posLen * 4);
+  gl.vertexAttribPointer(aShade, 1, gl.FLOAT, false, 0, (buf.posLen + buf.uvLen) * 4);
+  gl.uniformMatrix4fv(uMvp, false, mvp);
+  gl.uniform3f(uCam, cam[0], cam[1], cam[2]);
+  gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
+}
+
+// ---------------- player ----------------
+const player = { x: 32.5, y: 16, z: 32.5, vx: 0, vy: 0, vz: 0, yaw: 0.6, pitch: -0.15, onGround: false };
+const P_HALF = 0.3, P_HEIGHT = 1.8, EYE = 1.62;
+function solid(x, y, z){ const b = getB(Math.floor(x), Math.floor(y), Math.floor(z)); return b !== AIR && b !== SEED; }
+function collideAxis(axis, amount){
+  player[axis] += amount;
+  const minX = player.x - P_HALF, maxX = player.x + P_HALF;
+  const minY = player.y, maxY = player.y + P_HEIGHT;
+  const minZ = player.z - P_HALF, maxZ = player.z + P_HALF;
+  for (let bx = Math.floor(minX); bx <= Math.floor(maxX - 1e-7); bx++)
+    for (let by = Math.floor(minY); by <= Math.floor(maxY - 1e-7); by++)
+      for (let bz = Math.floor(minZ); bz <= Math.floor(maxZ - 1e-7); bz++){
+        if (!solid(bx + 0.5, by + 0.5, bz + 0.5)) continue;
+        if (axis === 'x') player.x = amount > 0 ? bx - P_HALF - 0.001 : bx + 1 + P_HALF + 0.001;
+        if (axis === 'z') player.z = amount > 0 ? bz - P_HALF - 0.001 : bz + 1 + P_HALF + 0.001;
+        if (axis === 'y'){
+          if (amount <= 0){ player.y = by + 1; player.onGround = true; }
+          else player.y = by - P_HEIGHT - 0.001;
+          player.vy = 0;
+        }
+        return;
+      }
+}
+function eyePos(){ return [player.x, player.y + EYE, player.z]; }
+function lookDir(){
+  const cp = Math.cos(player.pitch);
+  return [-Math.sin(player.yaw) * cp, Math.sin(player.pitch), -Math.cos(player.yaw) * cp];
+}
+// voxel raycast (Amanatides & Woo)
+function raycast(maxDist){
+  const [ox, oy, oz] = eyePos(); const [dx, dy, dz] = lookDir();
+  let x = Math.floor(ox), y = Math.floor(oy), z = Math.floor(oz);
+  const stepX = dx > 0 ? 1 : -1, stepY = dy > 0 ? 1 : -1, stepZ = dz > 0 ? 1 : -1;
+  const tdx = Math.abs(1 / (dx || 1e-9)), tdy = Math.abs(1 / (dy || 1e-9)), tdz = Math.abs(1 / (dz || 1e-9));
+  let tmx = dx !== 0 ? ((dx > 0 ? x + 1 - ox : ox - x) * tdx) : 1e9;
+  let tmy = dy !== 0 ? ((dy > 0 ? y + 1 - oy : oy - y) * tdy) : 1e9;
+  let tmz = dz !== 0 ? ((dz > 0 ? z + 1 - oz : oz - z) * tdz) : 1e9;
+  let face = [0, 0, 0], t = 0;
+  for (let i = 0; i < 128; i++){
+    if (getB(x, y, z) !== AIR && t > 0) return { x, y, z, face };
+    if (tmx < tmy && tmx < tmz){ x += stepX; t = tmx; tmx += tdx; face = [-stepX, 0, 0]; }
+    else if (tmy < tmz){ y += stepY; t = tmy; tmy += tdy; face = [0, -stepY, 0]; }
+    else { z += stepZ; t = tmz; tmz += tdz; face = [0, 0, -stepZ]; }
+    if (t > maxDist) return null;
+  }
+  return null;
+}
+
+// ---------------- sound (procedural WebAudio) ----------------
+let actx = null;
+function beep(freq, dur, type, vol){
+  try {
+    if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = type || 'square'; o.frequency.value = freq;
+    g.gain.setValueAtTime(vol || 0.06, actx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + dur);
+    o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + dur);
+  } catch (e) { /* audio is optional */ }
+}
+
+// ---------------- game state ----------------
+const inventory = {}; PLACEABLE.forEach(b => inventory[b] = 0);
+inventory[SEED] = 6; inventory[PLANK] = 4; inventory[LOAM] = 6;
+let selIdx = 0;
+let shards = 0, started = false, over = false, elapsed = 0, crumbleTimer = 0;
+const CRUMBLE_EVERY = 5.0;
+let particles = []; // {x,y,z,vy,life,block}
+const $ = id => document.getElementById(id);
+function showMsg(t){ $('msg').textContent = t; setTimeout(() => { if ($('msg').textContent === t) $('msg').textContent = ''; }, 2600); }
+function updateHud(){
+  $('shards').textContent = shards + ' / ' + shardsTotal;
+  const integ = Math.max(0, Math.round(100 * (initialColumns - crumblePtr) / initialColumns));
+  $('integrity').style.width = integ + '%';
+  const m = Math.floor(elapsed / 60), s = Math.floor(elapsed % 60);
+  $('clock').textContent = m + ':' + String(s).padStart(2, '0');
+  const hb = $('hotbar'); hb.innerHTML = '';
+  PLACEABLE.forEach((b, i) => {
+    const d = document.createElement('div');
+    d.className = 'slot' + (i === selIdx ? ' sel' : '');
+    d.innerHTML = '<b>' + inventory[b] + '</b>' + BLOCK_NAMES[b];
+    hb.appendChild(d);
+  });
+}
+function endGame(win, text){
+  over = true;
+  $('endTitle').textContent = win ? 'ALL SHARDS RECOVERED!' : 'THE ISLE IS GONE';
+  $('endText').textContent = text;
+  $('end').style.display = 'flex';
+  document.exitPointerLock && document.exitPointerLock();
+  beep(win ? 880 : 140, 0.5, 'triangle', 0.1);
+}
+function resetGame(){
+  generateWorld(); buildMesh(); buildClouds();
+  PLACEABLE.forEach(b => inventory[b] = 0);
+  inventory[SEED] = 6; inventory[PLANK] = 4; inventory[LOAM] = 6;
+  shards = 0; elapsed = 0; crumblePtr = 0; crumbleTimer = 0; particles = []; over = false;
+  player.x = 32.5; player.z = 32.5; player.vx = player.vy = player.vz = 0;
+  let ty = H - 1; while (ty > 0 && getB(32, ty, 32) === AIR) ty--;
+  player.y = ty + 1.01; player.yaw = 0.6; player.pitch = -0.12;
+  $('end').style.display = 'none';
+  updateHud();
+}
+
+// crumbling: remove the outermost remaining ring of main-island columns
+function crumbleStep(){
+  if (crumblePtr >= islandColumns.length) return;
+  const ringDist = islandColumns[crumblePtr].dist;
+  let removed = 0;
+  while (crumblePtr < islandColumns.length && islandColumns[crumblePtr].dist >= ringDist - 0.9){
+    const c = islandColumns[crumblePtr++];
+    for (let y = 0; y < H; y++){
+      const b = getB(c.x, y, c.z);
+      if (b !== AIR){
+        particles.push({ x: c.x + 0.5, y: y + 0.5, z: c.z + 0.5, vy: -1 - Math.random() * 2, life: 2.2, block: b });
+        setB(c.x, y, c.z, AIR);
+      }
+    }
+    removed++;
+  }
+  if (removed){ buildMesh(); beep(90, 0.35, 'sawtooth', 0.05); }
+  if (crumblePtr >= initialColumns) endGame(false, 'The island crumbled away beneath you. Shards recovered: ' + shards + ' / ' + shardsTotal);
+}
+
+// ---------------- input ----------------
+const keys = {};
+addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (e.code.startsWith('Digit')){
+    const n = parseInt(e.code.slice(5), 10);
+    if (n >= 1 && n <= PLACEABLE.length){ selIdx = n - 1; updateHud(); }
+  }
+  if (e.code === 'Space') e.preventDefault();
+});
+addEventListener('keyup', e => keys[e.code] = false);
+addEventListener('wheel', e => {
+  if (!started || over) return;
+  selIdx = (selIdx + (e.deltaY > 0 ? 1 : PLACEABLE.length - 1)) % PLACEABLE.length;
+  updateHud();
+});
+document.addEventListener('mousemove', e => {
+  if (document.pointerLockElement !== canvas || !started || over) return;
+  player.yaw -= e.movementX * 0.0024;
+  player.pitch -= e.movementY * 0.0024;
+  player.pitch = Math.max(-1.45, Math.min(1.45, player.pitch));
+});
+canvas.addEventListener('mousedown', e => {
+  if (!started || over) return;
+  if (document.pointerLockElement !== canvas){ canvas.requestPointerLock(); return; }
+  const hit = raycast(6);
+  if (!hit) return;
+  if (e.button === 0){ // mine
+    const b = getB(hit.x, hit.y, hit.z);
+    if (b === SHARD){
+      shards++; beep(1320, 0.25, 'sine', 0.09);
+      showMsg('Sky Shard recovered! ' + shards + ' / ' + shardsTotal);
+      if (shards >= shardsTotal) endGame(true, 'You recovered every Sky Shard in ' + $('clock').textContent + ' with the island at ' + Math.round(100 * (initialColumns - crumblePtr) / initialColumns) + '% integrity.');
+    } else if (b === SEED){
+      inventory[SEED]++;
+    } else if (inventory[b] !== undefined) inventory[b]++;
+    if (b === WOOD && Math.random() < 0.35) inventory[SEED]++; // trees drop seeds
+    setB(hit.x, hit.y, hit.z, AIR);
+    buildMesh(); beep(220, 0.08, 'square', 0.05); updateHud();
+  } else if (e.button === 2){ // place
+    const b = PLACEABLE[selIdx];
+    if (inventory[b] <= 0){ showMsg('No ' + BLOCK_NAMES[b] + ' left — mine some!'); return; }
+    const px = hit.x + hit.face[0], py = hit.y + hit.face[1], pz = hit.z + hit.face[2];
+    if (getB(px, py, pz) !== AIR) return;
+    // don't place inside the player
+    if (px + 1 > player.x - P_HALF && px < player.x + P_HALF && pz + 1 > player.z - P_HALF && pz < player.z + P_HALF && py + 1 > player.y && py < player.y + P_HEIGHT) return;
+    setB(px, py, pz, b); inventory[b]--;
+    if (b === SEED) seedlings.push({ x: px, y: py, z: pz, t: 0 });
+    buildMesh(); beep(330, 0.07, 'square', 0.05); updateHud();
+  }
+});
+addEventListener('contextmenu', e => e.preventDefault());
+$('play').addEventListener('click', () => {
+  started = true;
+  $('title').style.display = 'none';
+  $('hud').style.display = 'flex'; $('hotbar').style.display = 'flex'; $('cross').style.display = 'block';
+  canvas.requestPointerLock();
+  showMsg('Recover the 8 Sky Shards before the isle crumbles!');
+});
+$('again').addEventListener('click', () => { resetGame(); canvas.requestPointerLock(); });
+
+// ---------------- simulation ----------------
+function step(dt){
+  if (!started || over) return;
+  elapsed += dt;
+  const speed = keys.ShiftLeft ? 7.5 : 4.6;
+  const fwd = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0);
+  const strafe = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
+  const sy = Math.sin(player.yaw), cy = Math.cos(player.yaw);
+  let mx = (-sy * fwd + cy * strafe), mz = (-cy * fwd - sy * strafe);
+  const len = Math.hypot(mx, mz) || 1;
+  if (fwd || strafe){ mx = mx / len * speed * dt; mz = mz / len * speed * dt; } else { mx = 0; mz = 0; }
+  player.vy -= 26 * dt;
+  if (keys.Space && player.onGround){ player.vy = 8.6; player.onGround = false; }
+  player.onGround = false;
+  collideAxis('x', mx); collideAxis('z', mz); collideAxis('y', player.vy * dt);
+  if (player.y < -12) endGame(false, 'You fell into the void. Shards recovered: ' + shards + ' / ' + shardsTotal);
+  // crumble clock
+  crumbleTimer += dt;
+  if (crumbleTimer >= CRUMBLE_EVERY){ crumbleTimer = 0; crumbleStep(); }
+  // seed growth
+  let grew = false;
+  for (const s of seedlings){
+    if (getB(s.x, s.y, s.z) !== SEED) continue;
+    s.t += dt;
+    if (s.t > 8){
+      const below = getB(s.x, s.y - 1, s.z);
+      if (below === MOSS || below === LOAM){ setB(s.x, s.y, s.z, AIR); growTree(s.x, s.y, s.z); grew = true; beep(520, 0.2, 'sine', 0.06); }
+      s.t = 0;
+    }
+  }
+  seedlings = seedlings.filter(s => getB(s.x, s.y, s.z) === SEED);
+  if (grew) buildMesh();
+  // particles
+  for (const p of particles){ p.vy -= 9 * dt; p.y += p.vy * dt; p.life -= dt; }
+  particles = particles.filter(p => p.life > 0 && p.y > -16);
+  updateHud();
+}
+
+// highlight + particles drawn with simple line/point passes
+function drawHighlight(mvp, cam){
+  const hit = started && !over ? raycast(6) : null;
+  if (!hit) return;
+  const x = hit.x, y = hit.y, z = hit.z, e = 0.002;
+  const corners = [[x-e,y-e,z-e],[x+1+e,y-e,z-e],[x+1+e,y+1+e,z-e],[x-e,y+1+e,z-e],[x-e,y-e,z+1+e],[x+1+e,y-e,z+1+e],[x+1+e,y+1+e,z+1+e],[x-e,y+1+e,z+1+e]];
+  const edges = [0,1,1,2,2,3,3,0,4,5,5,6,6,7,7,4,0,4,1,5,2,6,3,7];
+  const pos = [], uv = [], sh = [];
+  for (const i of edges){ pos.push(...corners[i]); uv.push(0.76, 0.76); sh.push(1.6); }
+  const data = new Float32Array(pos.length + uv.length + sh.length);
+  data.set(pos, 0); data.set(uv, pos.length); data.set(sh, pos.length + uv.length);
+  const vb = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
+  gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
+  gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 0, pos.length * 4);
+  gl.vertexAttribPointer(aShade, 1, gl.FLOAT, false, 0, (pos.length + uv.length) * 4);
+  gl.uniformMatrix4fv(uMvp, false, mvp); gl.uniform3f(uCam, cam[0], cam[1], cam[2]);
+  gl.drawArrays(gl.LINES, 0, edges.length);
+  gl.deleteBuffer(vb);
+}
+function drawParticles(mvp, cam){
+  if (!particles.length) return;
+  const pos = [], uv = [], sh = [];
+  for (const p of particles){ pos.push(p.x, p.y, p.z); uv.push(0.03, 0.03); sh.push(0.9); }
+  const data = new Float32Array(pos.length + uv.length + sh.length);
+  data.set(pos, 0); data.set(uv, pos.length); data.set(sh, pos.length + uv.length);
+  const vb = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
+  gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
+  gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 0, pos.length * 4);
+  gl.vertexAttribPointer(aShade, 1, gl.FLOAT, false, 0, (pos.length + uv.length) * 4);
+  gl.uniformMatrix4fv(uMvp, false, mvp); gl.uniform3f(uCam, cam[0], cam[1], cam[2]);
+  gl.drawArrays(gl.POINTS, 0, particles.length);
+  gl.deleteBuffer(vb);
+}
+
+// ---------------- main loop + screenshot staging ----------------
+const params = new URLSearchParams(location.search);
+const shot = params.get('shot');
+let lastT = performance.now();
+let orbitA = 0.8;
+function frame(now){
+  const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
+  step(dt);
+  let cam, yaw = player.yaw, pitch = player.pitch;
+  if (shot === '1'){
+    orbitA += dt * 0.05;
+    cam = [32 + Math.cos(orbitA) * 40, 23, 32 + Math.sin(orbitA) * 40];
+    yaw = Math.atan2(-(cam[0] - 32), -(cam[2] - 32)) + Math.PI;
+    pitch = -0.33;
+  } else {
+    cam = eyePos();
+  }
+  const asp = canvas.width / canvas.height;
+  const mvp = mul(perspective(1.25, asp, 0.1, 220), viewMatrix(cam[0], cam[1], cam[2], yaw, pitch));
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  drawBuffer(meshBuf, meshCount, mvp, cam);
+  drawBuffer(cloudBuf, cloudCount, mvp, cam);
+  drawHighlight(mvp, cam);
+  drawParticles(mvp, cam);
+  requestAnimationFrame(frame);
+}
+
+resetGame();
+if (shot){
+  // stage deterministic scenes so headless Chrome can capture real renders
+  if (shot === '1'){
+    // title screen over orbiting island view
+  } else {
+    started = true;
+    $('title').style.display = 'none';
+    $('hud').style.display = 'flex'; $('hotbar').style.display = 'flex'; $('cross').style.display = 'block';
+    if (shot === '2'){
+      player.x = 32.5; player.z = 38.5; player.yaw = 3.05; player.pitch = -0.16;
+      let ty = H - 1; while (ty > 0 && getB(32, ty, 38) === AIR) ty--; player.y = ty + 1.01;
+      elapsed = 95; updateHud();
+    } else if (shot === '3'){
+      for (let i = 0; i < 6; i++) crumbleStep();
+      player.x = 32.5; player.z = 32.5; player.yaw = 2.2; player.pitch = -0.35;
+      let ty = H - 1; while (ty > 0 && getB(32, ty, 32) === AIR) ty--; player.y = ty + 4;
+      elapsed = 140; updateHud();
+    } else if (shot === '4'){
+      shards = 7;
+      // stand on the northern shard islet (center 32,4, top y=15), shard at (32,17,4)
+      player.x = 32.5; player.z = 7.5; player.y = 16.01; player.yaw = 3.14; player.pitch = 0.02;
+      elapsed = 260; updateHud();
+      showMsg('Sky Shard recovered! 7 / 8');
+    }
+  }
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
